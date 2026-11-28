@@ -9,6 +9,16 @@ and this project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **Increment 7E: Audio File Upload Support in Speaker Enrollment Modal & Custom Domain Hosting (`voicelock.zubairkhan.app`)**
+  - **Shared Audio Sample Validation (`frontend/src/lib/speakerSamples.ts`):**
+    - Extracted enrollment sample bounds and validation helpers (`validateUploadedAudioFiles`, `getAudioExtension`, `formatAudioSize`, `AUDIO_FILE_ACCEPT`) aligned with backend `POST /speakers` limits (`3–10` samples, supported formats `.wav/.mp3/.m4a/.flac/.ogg/.aac/.wma/.webm`, `10 MB` per file, `50 MB` total payload).
+  - **Enrollment Modal File Picker (`frontend/src/components/speakers/SpeakerEnrollmentModal.tsx`):**
+    - Added multi-file audio upload button (`Upload Audio Files`) alongside live browser recording (`Record Sample`), allowing admins to mix recorded and pre-recorded clips seamlessly before submitting `FormData` to `POST /speakers`.
+    - Displays per-sample size and automatically populates audio duration on metadata load (`onLoadedMetadata`).
+  - **Automated Tests (`frontend/src/lib/speakerEnrollment.test.ts`):**
+    - Added unit tests for valid audio extension matching, size formatting, empty/unsupported/oversized/cumulative-size rejection, 10-sample ceiling handling, and modal upload invariants (`159/159` frontend tests passing, `0` oxlint warnings/errors).
+
 ### Fixed
 - **Increment 7D: Fix Verification UI State Fallthrough & Intermittent Vosk Liveness Digit Recognition**
   - **Frontend UI State Fallthrough Fix (`VerificationPage.tsx`):**

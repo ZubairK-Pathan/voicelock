@@ -1,9 +1,9 @@
 # Project Status — VoiceLock Enterprise
 
-**Last Updated:** October 30, 2026  
-**Current Milestone:** Backend Two-of-Three Liveness Deployment & Verification (Completed)  
+**Last Updated:** November 28, 2026  
+**Current Milestone:** Custom Domain Frontend Deployment & Audio File Upload Enrollment (Completed)  
 **Current Git State:** Branch `feature/enterprise-foundation`  
-**Application Run Status:** Fully Operational (`voicelock-api:225a6a1-liveness-2of3-amd64` on Azure Container Apps; production frontend on Azure Static Web Apps; 423 backend tests and 148 frontend tests passing; 0 lint errors; clean production build; zero secret leakage; clean working tree)
+**Application Run Status:** Fully Operational (`voicelock-api:225a6a1-liveness-2of3-amd64` on Azure Container Apps; production frontend live at `https://voicelock.zubairkhan.app` and Azure Static Web Apps; 159 frontend tests passing; 0 lint errors; clean production build; zero secret leakage)
 
 ---
 
@@ -1043,11 +1043,23 @@ Milestone 3 establishes complete, secure, end-to-end hardware-to-cloud audio ver
   - Added test suite `tests/test_two_of_three_liveness_policy.py` (9 tests covering 3-digit success, each 2-digit subsequence, 1-digit failure, out-of-order failure, incorrect digits failure, and speaker match decoupling).
   - Full backend test suite passing (423/423 tests passed in 16.97s).
 
+### Increment 7E: Custom Domain Setup (`voicelock.zubairkhan.app`) & Audio File Upload Enrollment (Completed)
+- **Custom Domain Binding & CORS Synchronization:**
+  - Bound `voicelock.zubairkhan.app` to Azure Static Web App `voicelock-web` via DNS CNAME (`proud-glacier-03b4ad100.3.azurestaticapps.net`) with managed TLS certificate (`Ready`).
+  - Added `https://voicelock.zubairkhan.app` to both `ALLOWED_CORS_ORIGINS` and Azure Container Apps ingress `corsPolicy.allowedOrigins` on `voicelock-api`.
+- **Audio File Upload Enrollment UI:**
+  - Added shared audio validation module `frontend/src/lib/speakerSamples.ts` matching backend `POST /speakers` bounds (`3–10` samples, supported formats `.wav/.mp3/.m4a/.flac/.ogg/.aac/.wma/.webm`, `10 MB` max sample size, `50 MB` max payload).
+  - Updated `frontend/src/components/speakers/SpeakerEnrollmentModal.tsx` with `Upload Audio Files` picker alongside live `Record Sample` capture with zero backend changes.
+  - Added targeted unit and invariant tests in `frontend/src/lib/speakerEnrollment.test.ts` (159/159 frontend tests passing, 0 lint warnings/errors, clean Vite production build).
+
 ---
 
 ## 3. Verified Test Results
 | Test Target | Command Executed | Exit Code | Result Summary |
 | :--- | :--- | :--- | :--- |
+| **Full Frontend Test Suite (Inc 7E)** | `cd frontend && npm test` | 0 | **159/159 tests PASSED in 474ms** (22 suites passing, including audio upload validation & modal invariants) |
+| **Frontend Lint & Production Build (Inc 7E)** | `cd frontend && npm run lint && npm run build` | 0 | **0 warnings, 0 errors** across 45 files; clean production bundle (`dist/index.html`, `dist/assets/index-91gqw8JM.js`) validated by `firebaseBundleValidatorPlugin` |
+| **Speaker Enrollment Backend Suite** | `.venv/bin/pytest tests/test_speaker_enrollment_api.py -v` | 0 | **15/15 tests PASSED in 5.71s** (zero backend regressions) |
 | **Two-of-Three Liveness Policy Suite** | `.venv/bin/pytest tests/test_two_of_three_liveness_policy.py -v` | 0 | **9/9 tests PASSED in 2.24s** (Valid 3-digit, valid 2-digit subsequences [70, 09, 79], 1-digit rejection, incorrect digit rejection, out-of-order rejection, failed speaker verification denial, liveness failure override prevention, replay burn-on-use, fail-closed guarantee) |
 | **Full Backend Test Suite** | `.venv/bin/pytest -q` | 0 | **423/423 tests PASSED in 16.97s** (All baseline, security, device provisioning, verification route audit, two-of-three liveness, and firmware contract test suites passing) |
 | **Firmware Contract & E2E Suite (M3)** | `.venv/bin/pytest tests/test_firmware_contract.py -v` | 0 | **16/16 tests PASSED in 1.61s** (WAV header exact byte structure, 16kHz mono 16-bit PCM decodability, Scheme A multipart construction, raw wire SHA-256 digest equality, valid backend UNLOCK decision, explicit biometric DENY decision, failed liveness challenge rejection, expired challenge 400 rejection, firmware parsing decision logic, 401 tampered body/signature rejection, SNTP clock drift rejection, Root CA verification, state machine green LED isolation, timeout and cancel recovery) |

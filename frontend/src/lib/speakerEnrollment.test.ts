@@ -18,6 +18,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ApiClient } from './apiClient.ts';
+import {
+  MAX_ENROLLMENT_SAMPLES,
+  MAX_SAMPLE_SIZE_BYTES,
+  MAX_TOTAL_ENROLLMENT_BYTES,
+  formatAudioSize,
+  getAudioExtension,
+  validateUploadedAudioFiles,
+} from './speakerSamples.ts';
 import type { SpeakerEnrollmentResponse } from '../types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -267,8 +275,11 @@ describe('Speaker Enrollment Frontend Integration Suite', () => {
     assert.ok(pageContent.includes('Enroll Speaker'), 'SpeakersPage must include an Enroll Speaker button');
     assert.ok(pageContent.includes('isAdmin'), 'SpeakersPage must guard enrollment controls with admin role check');
 
-    // SpeakerEnrollmentModal must connect to real recorder and real apiClient.enrollSpeaker
+    // SpeakerEnrollmentModal must connect to real recorder, file upload validation, and real apiClient.enrollSpeaker
     assert.ok(modalContent.includes('useAudioRecorder'), 'Modal must integrate genuine useAudioRecorder hook');
+    assert.ok(modalContent.includes('validateUploadedAudioFiles'), 'Modal must validate uploaded audio files');
+    assert.ok(modalContent.includes('Upload Audio Files'), 'Modal must expose audio file upload action');
+    assert.ok(modalContent.includes('AUDIO_FILE_ACCEPT'), 'Modal must restrict file picker to supported audio types');
     assert.ok(modalContent.includes('apiClient.enrollSpeaker'), 'Modal must call apiClient.enrollSpeaker');
     assert.ok(modalContent.includes('MIN_SAMPLES'), 'Modal must enforce minimum sample count');
     assert.ok(modalContent.includes('FormData'), 'Modal must assemble multipart FormData for upload');
@@ -278,5 +289,47 @@ describe('Speaker Enrollment Frontend Integration Suite', () => {
     assert.ok(modalContent.includes('speaker-sample-item'), 'Modal must use responsive speaker-sample-item');
     assert.ok(cssContent.includes('.speaker-enrollment-grid'), 'App.css must declare .speaker-enrollment-grid rules');
     assert.ok(cssContent.includes('@media (max-width: 480px)'), 'App.css must declare mobile responsive media query');
+  });
+
+  test('validateUploadedAudioFiles accepts supported formats and enforces bounds', () => {
+    const validFiles = [
+      { name: 'clip1.WAV', size: 120_000 },
+      { name: 'clip2.mp3', size: 240_000 },
+      { name: 'clip3.m4a', size: 180_000 },
+      { name: 'clip4.webm', size: 95_000 },
+    ];
+
+    const res = validateUploadedAudioFiles(validFiles, 0, 0);
+    assert.equal(res.accepted.length, 4);
+    assert.equal(res.errors.length, 0);
+    assert.equal(getAudioExtension('clip1.WAV'), '.wav');
+    assert.equal(getAudioExtension('noext'), '');
+    assert.equal(formatAudioSize(512), '512 B');
+    assert.equal(formatAudioSize(2048), '2 KB');
+    assert.equal(formatAudioSize(2 * 1024 * 1024), '2.0 MB');
+  });
+
+  test('validateUploadedAudioFiles rejects unsupported, empty, oversized, and over-limit files', () => {
+    const files = [
+      { name: 'notes.txt', size: 1024 },
+      { name: 'empty.wav', size: 0 },
+      { name: 'too_big.wav', size: MAX_SAMPLE_SIZE_BYTES + 1 },
+      { name: 'exceeds_total.wav', size: MAX_SAMPLE_SIZE_BYTES },
+      { name: 'good1.flac', size: 400_000 },
+      { name: 'good2.ogg', size: 500_000 },
+      { name: 'overflow.aac', size: 300_000 },
+    ];
+
+    // Existing 9 samples totaling just under 41 MB leaves room for 1 sample up to ~9 MB
+    const existingBytes = MAX_TOTAL_ENROLLMENT_BYTES - 1_000_000;
+    const res = validateUploadedAudioFiles(files, MAX_ENROLLMENT_SAMPLES - 1, existingBytes);
+
+    assert.equal(res.accepted.length, 1);
+    assert.equal(res.accepted[0].name, 'good1.flac');
+    assert.ok(res.errors.some((err) => err.includes('unsupported format')));
+    assert.ok(res.errors.some((err) => err.includes('empty')));
+    assert.ok(res.errors.some((err) => err.includes('10 MB per-sample limit')));
+    assert.ok(res.errors.some((err) => err.includes('50 MB total enrollment limit')));
+    assert.ok(res.errors.some((err) => err.includes('Maximum of 10 samples reached')));
   });
 });

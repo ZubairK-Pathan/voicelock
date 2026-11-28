@@ -2,8 +2,8 @@
  * frontend/src/components/speakers/SpeakerEnrollmentModal.tsx
  *
  * Administrator modal for persistent biometric speaker profile enrollment.
- * Captures 3 to 10 microphone audio recordings in the browser, displays audio
- * duration, playback previews, sample management (retry/delete), and invokes
+ * Captures 3 to 10 microphone recordings or uploaded audio files, displays audio
+ * duration/size, playback previews, sample management (retry/delete), and invokes
  * POST /speakers to generate 192-d ECAPA-TDNN centroid embeddings.
  */
 
@@ -18,16 +18,27 @@ import {
   Volume2,
   ShieldCheck,
   Plus,
+  Upload,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { useAudioRecorder } from '../../hooks/useAudioRecorder';
 import { apiClient } from '../../lib/apiClient';
+import {
+  MIN_ENROLLMENT_SAMPLES,
+  TARGET_ENROLLMENT_SAMPLES,
+  MAX_ENROLLMENT_SAMPLES,
+  AUDIO_FILE_ACCEPT,
+  formatAudioSize,
+  validateUploadedAudioFiles,
+} from '../../lib/speakerSamples';
 
 interface SpeakerSample {
   id: string;
   blob: Blob;
   filename: string;
-  durationSeconds: number;
+  sizeBytes: number;
+  durationSeconds: number | null;
+  source: 'recorded' | 'uploaded';
   audioUrl: string;
 }
 
@@ -37,9 +48,9 @@ interface SpeakerEnrollmentModalProps {
   onSuccess: (speakerId: string) => void;
 }
 
-const MIN_SAMPLES = 3;
-const TARGET_SAMPLES = 5;
-const MAX_SAMPLES = 10;
+const MIN_SAMPLES = MIN_ENROLLMENT_SAMPLES;
+const TARGET_SAMPLES = TARGET_ENROLLMENT_SAMPLES;
+const MAX_SAMPLES = MAX_ENROLLMENT_SAMPLES;
 const MIN_DURATION_SECONDS = 1.0;
 
 export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
@@ -59,6 +70,7 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
     baseFilename: 'speaker_sample',
   });
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const samplesRef = useRef<SpeakerSample[]>(samples);
   samplesRef.current = samples;
 
@@ -78,6 +90,9 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
     setSampleError(null);
     setIsSubmitting(false);
     recorder.clearRecording();
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   }, [revokeAllUrls, recorder]);
 
   // Reset form when modal opens
@@ -116,7 +131,9 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
         id: `sample-${Date.now()}-${samples.length + 1}`,
         blob: audio.blob,
         filename: `sample_${samples.length + 1}.${audio.extension || 'wav'}`,
+        sizeBytes: audio.blob.size,
         durationSeconds: duration,
+        source: 'recorded',
         audioUrl,
       };
 
@@ -125,6 +142,51 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
       recorder.clearRecording();
     }
   }, [recorder.state, recorder.recordedAudio, recorder.duration, samples.length, recorder]);
+
+  const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (selectedFiles.length === 0) return;
+
+    setSampleError(null);
+    setErrorMessage(null);
+
+    const existingTotalBytes = samples.reduce((sum, sample) => sum + sample.sizeBytes, 0);
+    const { accepted, errors } = validateUploadedAudioFiles(
+      selectedFiles,
+      samples.length,
+      existingTotalBytes
+    );
+
+    if (accepted.length > 0) {
+      const baseTime = Date.now();
+      const uploadedSamples: SpeakerSample[] = accepted.map((file, idx) => ({
+        id: `upload-${baseTime}-${samples.length + idx + 1}`,
+        blob: file,
+        filename: file.name,
+        sizeBytes: file.size,
+        durationSeconds: null,
+        source: 'uploaded',
+        audioUrl: URL.createObjectURL(file),
+      }));
+      setSamples((prev) => [...prev, ...uploadedSamples]);
+    }
+
+    if (errors.length > 0) {
+      setSampleError(errors.join(' '));
+    }
+  };
+
+  const handleSampleMetadataLoaded = (id: string, duration: number) => {
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    setSamples((prev) =>
+      prev.map((sample) =>
+        sample.id === id && sample.durationSeconds === null
+          ? { ...sample, durationSeconds: duration }
+          : sample
+      )
+    );
+  };
 
   const handleRemoveSample = (id: string) => {
     setSamples((prev) => {
@@ -390,7 +452,7 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
                 Biometric Voice Samples ({samples.length}/{MAX_SAMPLES})
               </div>
               <p className="text-xs text-muted" style={{ marginTop: '2px' }}>
-                Collect {TARGET_SAMPLES} samples for optimal ECAPA-TDNN feature extraction (minimum {MIN_SAMPLES} required).
+                Record live or upload {TARGET_SAMPLES} audio clips (.wav, .mp3, .m4a, .flac, .ogg, .aac, .webm; minimum {MIN_SAMPLES} required).
               </p>
             </div>
 
@@ -410,7 +472,7 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
             </span>
           </div>
 
-          {/* Microphone Capture Workspace */}
+          {/* Microphone Capture & File Upload Workspace */}
           <div
             style={{
               padding: '16px',
@@ -451,18 +513,27 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
                   {recorder.isRecording
                     ? `Recording sample ${samples.length + 1}...`
                     : samples.length >= MAX_SAMPLES
-                      ? 'Maximum samples recorded'
-                      : `Record sample ${samples.length + 1} of ${TARGET_SAMPLES}`}
+                      ? 'Maximum samples collected'
+                      : `Add sample ${samples.length + 1} of ${TARGET_SAMPLES}`}
                 </div>
                 <div className="font-mono text-xs text-muted" style={{ marginTop: '2px' }}>
                   {recorder.isRecording
                     ? `Duration: ${recorder.duration.toFixed(1)}s (speak clearly)`
-                    : 'Speak a clear sentence (2–5 seconds recommended)'}
+                    : 'Record 2–5s speech or upload existing audio files'}
                 </div>
               </div>
             </div>
 
-            <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={AUDIO_FILE_ACCEPT}
+                multiple
+                onChange={handleFilesSelected}
+                style={{ display: 'none' }}
+                aria-label="Upload speaker audio files"
+              />
               {recorder.isRecording ? (
                 <button
                   type="button"
@@ -482,22 +553,40 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
                   Stop Recording
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={handleStartRecording}
-                  disabled={isSubmitting || samples.length >= MAX_SAMPLES}
-                  className="btn btn-secondary"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '12px',
-                    padding: '7px 14px',
-                  }}
-                >
-                  <Plus size={14} />
-                  Record Sample
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleStartRecording}
+                    disabled={isSubmitting || samples.length >= MAX_SAMPLES}
+                    className="btn btn-secondary"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      fontSize: '12px',
+                      padding: '7px 14px',
+                    }}
+                  >
+                    <Plus size={14} />
+                    Record Sample
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isSubmitting || samples.length >= MAX_SAMPLES}
+                    className="btn btn-secondary"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      fontSize: '12px',
+                      padding: '7px 14px',
+                    }}
+                  >
+                    <Upload size={14} />
+                    Upload Audio Files
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -529,6 +618,9 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
                   onClick={() => {
                     revokeAllUrls();
                     setSamples([]);
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                    }
                   }}
                   disabled={isSubmitting}
                   className="btn-text"
@@ -563,7 +655,9 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
                         {sample.filename}
                       </div>
                       <div className="text-xs text-muted">
-                        {sample.durationSeconds.toFixed(1)}s duration
+                        {sample.durationSeconds !== null
+                          ? `${sample.durationSeconds.toFixed(1)}s duration • ${formatAudioSize(sample.sizeBytes)}`
+                          : `${sample.source === 'uploaded' ? 'Uploaded file' : 'Recorded'} • ${formatAudioSize(sample.sizeBytes)}`}
                       </div>
                     </div>
                   </div>
@@ -572,6 +666,9 @@ export const SpeakerEnrollmentModal: React.FC<SpeakerEnrollmentModalProps> = ({
                     <audio
                       src={sample.audioUrl}
                       controls
+                      onLoadedMetadata={(event) =>
+                        handleSampleMetadataLoaded(sample.id, event.currentTarget.duration)
+                      }
                       style={{
                         height: '28px',
                         maxWidth: '200px',
