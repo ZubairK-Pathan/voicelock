@@ -53,6 +53,7 @@ frontend/
 
 # Hardware Firmware & Device Configuration (Compiled/flashed locally via PlatformIO)
 firmware/
+firmware.zip
 device_config*.h
 
 # Developer tooling & OS metadata

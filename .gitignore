@@ -71,4 +71,5 @@ firmware/include/device_config.h
 # Embedded Firmware Build
 .pio/
 firmware/.pio/
+firmware.zip
 
